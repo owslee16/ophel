@@ -1,0 +1,55 @@
+# Проверка на чистых машинах GitHub: установщик с сайта, пакет Ophel, модели. Запуск вручную (Actions → Run workflow).
+# Без секрета OPHEL_CI_CODE — omp + пакет и поддельный шлюз на 127.0.0.1. С секретом (код службы входа: 10 минут, один раз) —
+# настоящий вход; код гасится первым шагом. Одна система за запуск.
+name: clean-machines
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "система"
+        type: choice
+        options: [linux, macos, windows, windows-ps51]
+permissions: {contents: read}
+jobs:
+  unix:
+    if: ${{ inputs.target == 'linux' || inputs.target == 'macos' }}
+    runs-on: ${{ inputs.target == 'linux' && 'ubuntu-latest' || 'macos-latest' }}
+    env:
+      CODE: ${{ secrets.OPHEL_CI_CODE }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: установка
+        run: |
+          set -euo pipefail
+          if [ -n "$CODE" ]; then
+            curl -fsSL https://ophellabs.space/install.sh | OPHEL_CODE="$CODE" bash | tee /tmp/out.txt
+            ! grep -qF -f "$HOME/.omp/agent/ophel-llm.key" /tmp/out.txt
+          else
+            curl -fsSL https://ophellabs.space/install.sh | bash
+            KEY="ci-$RANDOM-key-0000"; python3 -I tests/fake_gateway.py 18080 "$KEY" & sleep 1
+            printf '{"key":"%s","url":"http://127.0.0.1:18080/v1","level":"проверка","models":[{"id":"test/fast","name":"fast","contextWindow":32000,"maxTokens":4000}],"default":"test/fast","roles":{}}' "$KEY" > /tmp/r.json
+            curl -fsSL https://ophellabs.space/install.sh | OPHEL_REDEEM_FILE=/tmp/r.json bash | tee /tmp/out.txt
+            ! grep -qF "$KEY" /tmp/out.txt
+          fi
+          grep -q "модель отвечает" /tmp/out.txt
+      - name: повторный запуск — без изменений
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ophellabs.space/install.sh | bash | tee /tmp/out2.txt
+          grep -q "модели Ophel (новый код не нужен) — без изменений" /tmp/out2.txt
+          grep -q "пакет Ophel .* — без изменений" /tmp/out2.txt
+  windows:
+    if: ${{ inputs.target == 'windows' || inputs.target == 'windows-ps51' }}
+    runs-on: windows-latest
+    env:
+      CODE: ${{ secrets.OPHEL_CI_CODE }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: установка — PowerShell 7
+        if: ${{ inputs.target == 'windows' }}
+        shell: pwsh
+        run: ./tests/clean-windows.ps1
+      - name: установка — Windows PowerShell 5.1
+        if: ${{ inputs.target == 'windows-ps51' }}
+        shell: powershell
+        run: ./tests/clean-windows.ps1
