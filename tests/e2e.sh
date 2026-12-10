@@ -5,7 +5,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 V="${1:-$(curl -fsSL -m 20 https://ophellabs.space/omp-version.txt | tr -d '[:space:]')}"
-export HOME="$(mktemp -d)"; trap 'kill "${GW:-0}" 2>/dev/null; rm -rf "$HOME"' EXIT
+export HOME="$(mktemp -d)"; trap 'if [ -n "${GW:-}" ]; then kill "$GW" 2>/dev/null; fi; rm -rf "$HOME"' EXIT
 export PATH="$HOME/.bun/bin:$PATH" BUN_INSTALL="$HOME/.bun"
 curl -fsSL https://bun.sh/install | bash >/dev/null 2>&1
 bun install -g "@oh-my-pi/pi-coding-agent@$V" >/dev/null 2>&1
