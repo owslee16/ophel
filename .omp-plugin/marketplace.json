@@ -1,0 +1,15 @@
+{
+  "name": "ophel",
+  "owner": {"name": "Ophel Labs"},
+  "metadata": {"description": "Пакет Ophel для omp: навыки студии, свежая документация библиотек и модели Ophel"},
+  "plugins": [
+    {
+      "name": "ophel",
+      "source": "./plugins/ophel",
+      "version": "0.1.0",
+      "description": "Навыки студии Ophel, свежая документация библиотек и подключение моделей Ophel",
+      "homepage": "https://ophellabs.space",
+      "license": "MIT"
+    }
+  ]
+}

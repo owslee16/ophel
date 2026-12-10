@@ -1,0 +1,8 @@
+{
+  "name": "ophel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Пакет Ophel для omp",
+  "omp": {"extensions": ["extensions/gateway.ts"]}
+}
