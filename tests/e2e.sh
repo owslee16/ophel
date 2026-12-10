@@ -24,4 +24,8 @@ OUT="$(omp -p --no-session --model ophel/test/fast "Ответь одним сл
 printf '%s\n' "$OUT" | grep -q "готово" || { cat "$HOME/omp.err" >&2; echo "e2e: модель не ответила через расширение" >&2; exit 1; }
 ls "$HOME"/.omp/plugins* "$HOME"/.omp/agent/plugins* 2>/dev/null | head -5 || true
 omp plugin list 2>/dev/null | head -20
+# навыки лежат в кэше плагина, который omp подключает при запуске (вид пути — omp 19: plugins/cache/plugins/ophel___ophel___<версия>)
+for s in plan-once studio-tdd orchestrate-plan; do
+  find "$HOME/.omp" -path "*ophel*/skills/$s/SKILL.md" | grep -q . || { echo "e2e: навыка $s нет в установленном плагине" >&2; exit 1; }
+done
 echo "e2e: готово"
