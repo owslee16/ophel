@@ -6,7 +6,7 @@
     {
       "name": "ophel",
       "source": "./plugins/ophel",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "description": "Навыки студии Ophel, свежая документация библиотек и подключение моделей Ophel",
       "homepage": "https://ophellabs.space",
       "license": "MIT"
