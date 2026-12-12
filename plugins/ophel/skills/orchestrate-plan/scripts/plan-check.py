@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Приёмка плана кодом (v2): механические критерии Е1–Е6, Е8–Е9, П1, П3–П8, П11–П15, Р1–Р7 и сводка «что запускать».
+"""Приёмка плана кодом (v2): механические критерии Е1–Е6, Е8–Е9, П1, П3–П8, П11–П16, Р1–Р7 и сводка «что запускать».
 
 Запуск: python3 plan-check.py [.plan] [--no-count]
 Совместим с планами v1 (с отдельным VERIFY.md) и планами v2 (4 базовых файла + проверки П14 No-Placeholders и П15
@@ -13,6 +13,10 @@
 Отказы считаются в `<план>/plan-check-rejects.json`: повторная проверка того же плана — тот же отказ, принятый план
 обнуляет счёт. Второй отказ подряд (план переписан, а нарушения остались) — строка «СТОП: план не принят дважды — итог
 и выход» и код 3: дирижёр по нему гасит заход, второго возврата планировщику не бывает.
+Запись, а не смысл, правит сам скрипт (строки «ИСПРАВЛЕНО КОДОМ»): знаки после «→ код 0» в строках проверок и пробы
+доставки, записанные таблицей. Содержание плана при этом не меняется, повторный запуск ничего не трогает.
+Документ владельцу `PRODUCT.md` (П16) обязателен, когда в каталоге плана лежит метка `owner-doc.on` — её кладёт студия
+на фазах плана и правки; без метки файл не требуется.
 Код возврата: 0 — нарушений нет, 1 — есть (первый отказ), 2 — плана нет, 3 — второй отказ подряд, стоп.
 """
 import hashlib
@@ -50,7 +54,7 @@ bugfix_run = bugfix_file.is_file()
 # остальное пишут другие — оркестратор (progress.md, LESSONS.md), наблюдатель захода (ANSWERS.md — ответ владельца
 # кнопкой, с текстом варианта из QUESTIONS.md), критик и сверка. Нарушение в чужом файле планировщик не исправит, и после
 # единственного возврата заход вставал бы (ревью PR 445).
-PLANNER_FILES = ("task_plan.md", "CONTRACTS.md", "DELIVERY.md", "VERIFY.md", "STACK.md", "QUESTIONS.md")
+PLANNER_FILES = ("task_plan.md", "CONTRACTS.md", "DELIVERY.md", "VERIFY.md", "STACK.md", "QUESTIONS.md", "PRODUCT.md")
 
 
 def planner_file(name: str) -> bool:
@@ -61,6 +65,92 @@ notes: list[str] = []
 
 def v(crit: str, where: str, what: str) -> None:
     bad.append(f"{crit}: {where} — {what}")
+
+
+# ── запись, а не смысл: её правит код ───────────────────────────────────────
+# Заход center-tg-bot 12.12.2026: содержание плана было верным, а два платных круга правки ушли на точку после «код 0» и
+# на пробы доставки, записанные таблицей, — планировщик по словам «нет ни одной пробы» не понял, что дело в записи.
+PROBES = {"repo-ref": 2, "repo-path": 2, "host-file": 1, "host-unit": 2, "host-metric": 1, "grafana-dashboard": 2,
+          "bot-revision": 1, "bot-healthy": 1}
+CHECK_LABELS = ("Проверка после волны", "Финальная проверка")
+PROBE_CELL = re.compile(r"`?((?:" + "|".join(PROBES) + r")(?:[ \t]+[^`|]+)?)`?")
+TABLE_RULE = re.compile(r"\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)*\|?")
+fixed: list[str] = []
+
+
+def table_probe(line: str) -> str | None:
+    """Строка таблицы с пробой → строка «- что | кладёт: `путь` | проба: вид аргументы»; не проба или неясно что куда — None."""
+    cells = [c.strip() for c in line.strip().strip("|").split("|")]
+    at = next((i for i, c in enumerate(cells) if PROBE_CELL.fullmatch(c)), None)
+    if at is None:
+        return None
+    probe = " ".join(PROBE_CELL.fullmatch(cells[at]).group(1).split())
+    rest = [c for i, c in enumerate(cells) if i != at and c]
+    path = next((c for c in rest if re.fullmatch(r"`[^`]+`", c)), None)
+    what = next((c for c in rest if c is not path), None)
+    if path is None and probe.startswith("repo-") and len(probe.split()) > 1:
+        path = f"`{probe.split()[1]}`"
+    return f"- {what} | кладёт: {path} | проба: {probe}" if what and path else None
+
+
+def normalize_delivery(text: str) -> tuple[str, int]:
+    """Таблицы, в которых каждая строка — проба, становятся строками-пробами. Таблица, где проба не в каждой строке,
+    остаётся как есть: что в ней проба, а что пояснение, код решать не берётся — об этом скажет П13."""
+    lines, out, done, i = text.splitlines(), [], 0, 0
+    while i < len(lines):
+        if not lines[i].lstrip().startswith("|"):
+            out.append(lines[i])
+            i += 1
+            continue
+        j = i
+        while j < len(lines) and lines[j].lstrip().startswith("|"):
+            j += 1
+        block = lines[i:j]
+        body = block[2:] if len(block) > 2 and TABLE_RULE.fullmatch(block[1].strip()) else []
+        rows = [table_probe(x) for x in body]
+        if rows and all(rows):
+            out += rows
+            done += len(rows)
+        else:
+            out += block
+        i = j
+    return "\n".join(out) + ("\n" if text.endswith("\n") else ""), done
+
+
+def normalize_checks(text: str) -> tuple[str, int]:
+    """Строки проверок раздела «## Стек и проверки»: маркер «-», стрелка «→», после «код 0» — ничего. Правятся только
+    знаки (точка, запятая, пробел); пояснение словами код не выбрасывает — его назовёт П5."""
+    section = re.search(r"^##[ \t]+Стек и проверки[ \t]*\n(.*?)(?=^#{1,2}[ \t]|\Z)", text, re.M | re.S)
+    if not section:
+        return text, 0
+    done, out = 0, []
+    for line in section.group(1).split("\n"):
+        m = re.fullmatch(r"[ \t]*[-*+][ \t]+(" + "|".join(CHECK_LABELS) + r"):[ \t]*(`[^`\n]*[^`\s][^`\n]*`)[ \t]*(?:→|->|=>|—>)"
+                         r"[ \t]*код[ \t]+0[ \t.;,!]*", line)
+        new = f"- {m.group(1)}: {m.group(2)} → код 0" if m else line
+        done += new != line
+        out.append(new)
+    return text[:section.start(1)] + "\n".join(out) + text[section.end(1):], done
+
+
+def normalize() -> None:
+    for name, fix, what in (("task_plan.md", normalize_checks, "строк проверок приведено к виду «→ код 0»"),
+                            ("DELIVERY.md", normalize_delivery, "проб переписано из таблицы строками")):
+        f = plan / name
+        if not f.is_file():
+            continue
+        old = f.read_text(encoding="utf-8", errors="replace")
+        new, n = fix(old)
+        if n and new != old:
+            try:
+                f.write_text(new, encoding="utf-8")
+            except OSError:                      # каталог только для чтения: приёмка идёт по тому, что на диске
+                continue
+            fixed.append(f"{name}: {what} — {n}")
+
+
+if not legacy:
+    normalize()
 
 
 def contract_tokens(contracts_text: str) -> set[str]:
@@ -272,8 +362,6 @@ for f in sorted(plan.glob("*.md")):
                 v("П14", f"{f.name}:{i}", f"запрещённая заглушка или отсылка «{pm.group(0)}» — напиши явно")
 
 # ── доставка: пробы, которые ведущий исполнит до и после выкладки ───────────────
-PROBES = {"repo-ref": 2, "repo-path": 2, "host-file": 1, "host-unit": 2, "host-metric": 1, "grafana-dashboard": 2,
-          "bot-revision": 1, "bot-healthy": 1}
 dl = plan / "DELIVERY.md"
 probes = 0
 if not dl.is_file():
@@ -295,10 +383,84 @@ else:
         else:
             probes += 1
     if not probes and not re.search(r"Доставка не нужна:\s*\S", dtext):
-        v("П13", "DELIVERY.md", "нет ни одной пробы и нет строки «Доставка не нужна: <причина>»")
+        in_table = [i for i, line in enumerate(dtext.splitlines(), 1) if line.lstrip().startswith("|")
+                    and (re.search(r"\bпроба\b", line, re.I) or any(PROBE_CELL.fullmatch(c.strip()) for c in line.strip().strip("|").split("|")))]
+        v("П13", "DELIVERY.md", "нет ни одной пробы и нет строки «Доставка не нужна: <причина>»"
+          + (f"; пробы записаны таблицей (строки {in_table[0]}–{in_table[-1]}) — таблицу скрипт и дирижёр не читают: каждую "
+             "пробу перепиши отдельной строкой «- <что> | кладёт: `путь` | проба: <вид> <аргументы>»" if in_table else ""))
 needs = [p["file"] for p in pk.values() if re.search(r"^Доставка:(?!\s*не нужна)", (plan / p["file"]).read_text(encoding="utf-8", errors="replace"), re.M)]
 if needs and dl.is_file() and not probes:
     v("П13", "DELIVERY.md", f"пакеты с доставкой есть ({', '.join(needs)}), а проб в DELIVERY.md нет")
+
+# ── П16: документ владельцу (PRODUCT.md) ────────────────────────────────────
+# Владелец читает не пакеты, а продукт: что это, из каких модулей, как попадёт на прод и по каким правилам делается.
+# Схему продукта и остальные разделы документа собирает код студии по этому файлу и по плану, поэтому вид строк строгий.
+PRODUCT_SECTIONS = ("Что это и для кого", "Что получит владелец", "Модули", "Связи модулей", "Этапы", "Выкладка в прод",
+                    "Стандарты", "Риски и ограничения")
+DEPLOY_LINES = ("Среда", "Как выкладывается", "Данные и секреты", "Обновление", "Откат", "Проверка после выкладки", "Кто выполняет")
+STANDARD_LINES = ("Код", "Тесты", "Документация", "Безопасность")
+PRODUCT_MAX = 140                                   # непустых строк: документ владельцу, а не второй план
+product = plan / "PRODUCT.md"
+if not legacy and (plan / "owner-doc.on").is_file():
+    if not product.is_file():
+        v("П16", "PRODUCT.md", "файла нет — документ владельцу по шаблону скилла plan-once: что это и для кого, что получит "
+          "владелец, модули, связи модулей, этапы, выкладка в прод, стандарты, риски и ограничения")
+    else:
+        plines = product.read_text(encoding="utf-8", errors="replace").splitlines()
+        if not re.match(r"#\s+Продукт:\s*\S", next((x for x in plines if x.strip()), "")):
+            v("П16", "PRODUCT.md:1", "первая строка — «# Продукт: <название одной фразой>»")
+        sec: dict[str, list[tuple[int, str]]] = {}
+        cur = None
+        for i, x in enumerate(plines, 1):
+            h = re.match(r"##\s+(.+?)\s*$", x)
+            if h:
+                cur = sec.setdefault(h.group(1), [])
+            elif cur is not None and x.strip():
+                cur.append((i, x))
+        for name in PRODUCT_SECTIONS:
+            if not sec.get(name):
+                v("П16", "PRODUCT.md", f"нет раздела «## {name}» или он пуст")
+        size = sum(1 for x in plines if x.strip())
+        if size > PRODUCT_MAX:
+            v("П16", "PRODUCT.md", f"непустых строк {size}, предел {PRODUCT_MAX} — это документ владельцу: подробности исполнения остаются в WP и CONTRACTS")
+
+        def table_rows(name: str) -> list[tuple[int, list[str]]]:
+            body = [(i, x) for i, x in sec.get(name, []) if x.lstrip().startswith("|")]
+            return [(i, [c.strip() for c in x.strip().strip("|").split("|")]) for i, x in body[1:] if not TABLE_RULE.fullmatch(x.strip())]
+
+        def norm(name: str) -> str:
+            return name.strip(" `*«»").casefold()
+
+        modules = {norm(cells[0]) for _, cells in table_rows("Модули") if cells and cells[0].strip(" `*")}
+        if sec.get("Модули") and not modules:
+            v("П16", "PRODUCT.md", "в разделе «## Модули» нужна таблица «| Модуль | Отвечает за | Где в коде | Пакеты |» хотя бы с одной строкой")
+        for i, x in sec.get("Связи модулей", []):
+            if re.match(r"\s*Связей нет:\s*\S", x):
+                continue
+            m = re.match(r"\s*[-*]\s+(.+?)\s*(?:->|→)\s*(.+?)\s*:\s*\S", x)
+            if not m:
+                v("П16", f"PRODUCT.md:{i}", "строка связи — «- <модуль> -> <модуль>: <что передаёт>» либо одна строка «Связей нет: <причина>»")
+                continue
+            for end in m.groups():
+                if modules and norm(end) not in modules:
+                    v("П16", f"PRODUCT.md:{i}", f"«{end.strip(' `*')}» нет в таблице «## Модули» — схема рисуется по ней; внешнюю систему тоже впиши туда строкой")
+        staged = {n for _, x in sec.get("Этапы", []) for n in re.findall(r"WP-(\d+)", x)}
+        missing = [pk[n]["file"] for n in pk if n not in staged]
+        if sec.get("Этапы") and missing:
+            v("П16", "PRODUCT.md", f"в разделе «## Этапы» не названы пакеты: {', '.join(missing)} — каждый пакет плана относится к этапу")
+        for i, x in enumerate(plines, 1):
+            for n in re.findall(r"WP-(\d+)", x):
+                if n not in pk:
+                    v("П16", f"PRODUCT.md:{i}", f"назван WP-{n}, а такого пакета в плане нет")
+        deploy = [x for _, x in sec.get("Выкладка в прод", [])]
+        if deploy and not any(re.match(r"\s*Выкладка не нужна:\s*\S", x) for x in deploy):
+            for label in DEPLOY_LINES:
+                if not any(re.match(rf"\s*[-*]\s+{label}:\s*\S", x) for x in deploy):
+                    v("П16", "PRODUCT.md", f"в разделе «## Выкладка в прод» нет строки «- {label}: …» (если выкладки нет вовсе — одна строка «Выкладка не нужна: <причина>»)")
+        standards = [x for _, x in sec.get("Стандарты", [])]
+        for label in STANDARD_LINES if standards else ():
+            if not any(re.match(rf"\s*[-*]\s+{label}:\s*\S", x) for x in standards):
+                v("П16", "PRODUCT.md", f"в разделе «## Стандарты» нет строки «- {label}: …»")
 
 # ── сводная таблица и команды проверки волн ─────────────────────────────────
 tp_lines = (plan / "task_plan.md").read_text(encoding="utf-8", errors="replace").splitlines()
@@ -306,9 +468,19 @@ tp = "\n".join(tp_lines)
 if not legacy:
     section = re.search(r"^##[ \t]+Стек и проверки[ \t]*\n(.*?)(?=^#{1,2}[ \t]|\Z)", tp, re.M | re.S)
     checks = section.group(1) if section else ""
-    for label in ("Проверка после волны", "Финальная проверка"):
-        if not re.search(rf"^[ \t]*-[ \t]+{label}:[ \t]*`[^`\n]*[^`\s][^`\n]*`[ \t]*→[ \t]*код 0[ \t]*$", checks, re.M):
-            v("П5", "task_plan.md", f"нет строки «- {label}: `команда` → код 0» в разделе «## Стек и проверки»")
+    for label in CHECK_LABELS:
+        if re.search(rf"^[ \t]*-[ \t]+{label}:[ \t]*`[^`\n]*[^`\s][^`\n]*`[ \t]*→[ \t]*код 0[ \t]*$", checks, re.M):
+            continue
+        need = f"«- {label}: `команда` → код 0»"
+        near = next((x.strip() for x in checks.splitlines() if label in x), "")
+        away = next((i for i, x in enumerate(tp_lines, 1) if label + ":" in x), 0)
+        if near:      # строка есть, но записана не так: назвать её саму — иначе планировщик «восстанавливает» то, что на месте
+            v("П5", "task_plan.md", f"строка «{label}» в разделе «## Стек и проверки» записана не так: нужна ровно {need} — "
+              f"команда в обратных кавычках, после «код 0» ничего. Сейчас: «{near[:200]}»")
+        elif away:
+            v("П5", f"task_plan.md:{away}", f"строка «{label}» стоит вне раздела «## Стек и проверки» — перенеси её в этот раздел в виде {need}")
+        else:
+            v("П5", "task_plan.md", f"нет строки {need} в разделе «## Стек и проверки»")
 wave, table, seen = None, [], set()
 for line in tp_lines:
     h = re.match(r"\s*#{1,6}\s.*?волна\s+(\d+)", line, re.I)
@@ -471,6 +643,8 @@ for p in pk.values():
 pending = {n: unmet_dependencies(n) for n, p in pk.items()
            if not completed(p) and not p["wait"] and not p["status"].startswith(("blocked", "reverted"))}
 print(f"ПЛАН {plan}: пакетов {len(pk)}, волн {len(order)}, проб доставки {probes}")
+for x in fixed:
+    print("ИСПРАВЛЕНО КОДОМ (запись, не смысл): " + x)
 for w in order:
     print(f"  волна {w}:")
     for n in waves[w]:
