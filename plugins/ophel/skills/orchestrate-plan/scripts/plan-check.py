@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Приёмка плана кодом (v2): механические критерии Е1–Е6, Е8–Е9, П1, П3–П8, П11–П16, Р1–Р7 и сводка «что запускать».
+"""Приёмка плана кодом (v2): механические критерии Е1–Е6, Е8–Е9, П1, П3–П8, П11–П17, Р1–Р7 и сводка «что запускать».
 
 Запуск: python3 plan-check.py [.plan] [--no-count]
 Совместим с планами v1 (с отдельным VERIFY.md) и планами v2 (4 базовых файла + проверки П14 No-Placeholders и П15
@@ -15,8 +15,8 @@
 и выход» и код 3: дирижёр по нему гасит заход, второго возврата планировщику не бывает.
 Запись, а не смысл, правит сам скрипт (строки «ИСПРАВЛЕНО КОДОМ»): знаки после «→ код 0» в строках проверок и пробы
 доставки, записанные таблицей. Содержание плана при этом не меняется, повторный запуск ничего не трогает.
-Документ владельцу `PRODUCT.md` (П16) обязателен, когда в каталоге плана лежит метка `owner-doc.on` — её кладёт студия
-на фазах плана и правки; без метки файл не требуется.
+Две части для владельца — `PRODUCT.md` (П16: продукт, без кода и путей) и `SPEC.md` (П17: техническое задание рою) —
+обязательны, когда в каталоге плана лежит метка `owner-doc.on`: её кладёт студия на фазах плана и правки.
 Код возврата: 0 — нарушений нет, 1 — есть (первый отказ), 2 — плана нет, 3 — второй отказ подряд, стоп.
 """
 import hashlib
@@ -54,7 +54,7 @@ bugfix_run = bugfix_file.is_file()
 # остальное пишут другие — оркестратор (progress.md, LESSONS.md), наблюдатель захода (ANSWERS.md — ответ владельца
 # кнопкой, с текстом варианта из QUESTIONS.md), критик и сверка. Нарушение в чужом файле планировщик не исправит, и после
 # единственного возврата заход вставал бы (ревью PR 445).
-PLANNER_FILES = ("task_plan.md", "CONTRACTS.md", "DELIVERY.md", "VERIFY.md", "STACK.md", "QUESTIONS.md", "PRODUCT.md")
+PLANNER_FILES = ("task_plan.md", "CONTRACTS.md", "DELIVERY.md", "VERIFY.md", "STACK.md", "QUESTIONS.md", "PRODUCT.md", "SPEC.md")
 
 
 def planner_file(name: str) -> bool:
@@ -392,48 +392,118 @@ needs = [p["file"] for p in pk.values() if re.search(r"^Доставка:(?!\s*�
 if needs and dl.is_file() and not probes:
     v("П13", "DELIVERY.md", f"пакеты с доставкой есть ({', '.join(needs)}), а проб в DELIVERY.md нет")
 
-# ── П16: документ владельцу (PRODUCT.md) ────────────────────────────────────
-# Владелец читает не пакеты, а продукт: что это, из каких модулей, как попадёт на прод и по каким правилам делается.
-# Схему продукта и остальные разделы документа собирает код студии по этому файлу и по плану, поэтому вид строк строгий.
-PRODUCT_SECTIONS = ("Что это и для кого", "Что получит владелец", "Модули", "Связи модулей", "Этапы", "Выкладка в прод",
-                    "Стандарты", "Риски и ограничения")
+# ── П16 и П17: две части плана для владельца (PRODUCT.md и SPEC.md) ──────────
+# Часть 1 (PRODUCT.md) владелец читает вместо пакетов: зачем продукт и какую проблему решает, функции, модули,
+# архитектура, безопасность, этапы, выкладка, что поддерживать. Кода и путей в ней нет вовсе (владелец 13.12.2026:
+# «в плане не должно быть кода или путей до файлов»). Часть 2 (SPEC.md) — техническое задание рою: стек, документация
+# с вызовами context7, архитектура кода, уникальные решения, конфигурация, данные, выкладка, наблюдаемость, версии, тесты.
+# Обе части собирает в один документ код студии, поэтому вид строк строгий.
+PRODUCT_SECTIONS = ("Зачем продукт", "Что получит владелец", "Функции", "Модули", "Связи модулей", "Архитектура",
+                    "Контур безопасности", "Обзор безопасности", "Этапы", "Выкладка в прод", "Что поддерживать", "Границы",
+                    "Нужно от владельца", "Риски и ограничения")
+WHY_LINES = ("Проблема", "Кому нужен", "Как сейчас", "Что изменится", "Как поймём, что сработало", "Если не делать")
+ARCH_LINES = ("Устройство", "Ключевые решения", "Данные", "Точки отказа", "Пределы")
+PERIMETER_LINES = ("Секреты", "Доступ людей", "Открыто наружу", "Личные данные")
 DEPLOY_LINES = ("Среда", "Как выкладывается", "Данные и секреты", "Обновление", "Откат", "Проверка после выкладки", "Кто выполняет")
-STANDARD_LINES = ("Код", "Тесты", "Документация", "Безопасность")
-PRODUCT_MAX = 140                                   # непустых строк: документ владельцу, а не второй план
-product = plan / "PRODUCT.md"
+PRODUCT_TABLES = {"Функции": 3, "Модули": 3, "Контур безопасности": 4, "Обзор безопасности": 4, "Этапы": 4, "Что поддерживать": 4}
+PRODUCT_MAX = 200                                   # непустых строк: документ владельцу, а не второй план
+SPEC_SECTIONS = ("Стек", "Документация", "Архитектура кода", "Уникальные решения", "Конфигурация и секреты", "Данные",
+                 "Выкладка", "Наблюдаемость", "Версионирование", "Тестирование", "Ошибки и устойчивость", "Готовность")
+SPEC_TABLES = {"Стек": 4, "Документация": 4, "Архитектура кода": 4, "Уникальные решения": 4, "Конфигурация и секреты": 4,
+               "Наблюдаемость": 4}
+SPEC_EMPTY = {"Уникальные решения": "Уникальных решений нет", "Конфигурация и секреты": "Секретов и настроек нет",
+              "Данные": "Данных нет", "Выкладка": "Выкладка не нужна", "Наблюдаемость": "Наблюдаемость не меняется"}
+SPEC_LINES = {"Данные": ("Хранилище", "Схема", "Миграции", "Резервная копия"),
+              "Выкладка": ("Система", "Ресурс", "Сборка", "Переменные", "Здоровье", "Обновление", "Откат"),
+              "Наблюдаемость": ("Журналы", "Оповещения"),
+              "Версионирование": ("Схема", "Где версия", "Журнал изменений", "Метка выпуска", "Совместимость данных"),
+              "Тестирование": ("Методика", "Уровни", "Подделки", "Покрытие")}
+SPEC_MAX = 220
+URL = re.compile(r"https?://\S+")
+# Что в части 1 выдаёт код: путь, имя файла с расширением кода, имя с подчёркиванием, вызов со скобками.
+CODE_MARKS = (
+    (re.compile(r"`"), "обратная кавычка"),
+    (re.compile(r"(?<![\w/.-])[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+\.[A-Za-z]{1,5}\b|(?<![\w/.-])(?:[A-Za-z0-9_.-]+/){2,}[A-Za-z0-9_.-]*"), "путь к файлу"),
+    (re.compile(r"(?<![\w/.-])[\w-]+\.(?:py|pyi|md|ya?ml|json|toml|sh|jsx|tsx|sql|env|lock|cfg|ini|txt|service|conf)\b|\b(?:Dockerfile|Makefile)\b|(?<![\w/])\.env\b"), "имя файла"),
+    (re.compile(r"\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+\b"), "имя из кода"),
+    (re.compile(r"\b[A-Za-z_][\w.]*\(\)?"), "вызов из кода"),
+)
+
+
+def md_sections(lines: list[str]) -> dict[str, list[tuple[int, str]]]:
+    out: dict[str, list[tuple[int, str]]] = {}
+    cur = None
+    for i, x in enumerate(lines, 1):
+        h = re.match(r"##\s+(.+?)\s*$", x)
+        if h:
+            cur = out.setdefault(h.group(1), [])
+        elif cur is not None and x.strip():
+            cur.append((i, x))
+    return out
+
+
+def md_rows(sec: dict[str, list[tuple[int, str]]], name: str) -> list[tuple[int, list[str]]]:
+    body = [(i, x) for i, x in sec.get(name, []) if x.lstrip().startswith("|")]
+    return [(i, [c.strip() for c in x.strip().strip("|").split("|")]) for i, x in body[1:] if not TABLE_RULE.fullmatch(x.strip())]
+
+
+def has_line(sec: dict[str, list[tuple[int, str]]], name: str, label: str) -> bool:
+    return any(re.match(rf"\s*[-*]\s+{re.escape(label)}:\s*\S", x) for _, x in sec.get(name, []))
+
+
+def said_none(sec: dict[str, list[tuple[int, str]]], name: str, words: str) -> bool:
+    return any(re.match(rf"\s*{re.escape(words)}:\s*\S", x) for _, x in sec.get(name, []))
+
+
+def norm_name(name: str) -> str:
+    return name.strip(" `*«»").casefold()
+
+
+product, spec = plan / "PRODUCT.md", plan / "SPEC.md"
+own_modules: set[str] = set()
 if not legacy and (plan / "owner-doc.on").is_file():
     if not product.is_file():
-        v("П16", "PRODUCT.md", "файла нет — документ владельцу по шаблону скилла plan-once: что это и для кого, что получит "
-          "владелец, модули, связи модулей, этапы, выкладка в прод, стандарты, риски и ограничения")
+        v("П16", "PRODUCT.md", "файла нет — часть 1 для владельца по шаблону скилла plan-once: зачем продукт, что получит владелец, "
+          "функции, модули и связи, архитектура, контур и обзор безопасности, этапы, выкладка в прод, что поддерживать, границы, "
+          "нужно от владельца, риски")
     else:
         plines = product.read_text(encoding="utf-8", errors="replace").splitlines()
         if not re.match(r"#\s+Продукт:\s*\S", next((x for x in plines if x.strip()), "")):
             v("П16", "PRODUCT.md:1", "первая строка — «# Продукт: <название одной фразой>»")
-        sec: dict[str, list[tuple[int, str]]] = {}
-        cur = None
-        for i, x in enumerate(plines, 1):
-            h = re.match(r"##\s+(.+?)\s*$", x)
-            if h:
-                cur = sec.setdefault(h.group(1), [])
-            elif cur is not None and x.strip():
-                cur.append((i, x))
+        sec = md_sections(plines)
         for name in PRODUCT_SECTIONS:
             if not sec.get(name):
                 v("П16", "PRODUCT.md", f"нет раздела «## {name}» или он пуст")
         size = sum(1 for x in plines if x.strip())
         if size > PRODUCT_MAX:
-            v("П16", "PRODUCT.md", f"непустых строк {size}, предел {PRODUCT_MAX} — это документ владельцу: подробности исполнения остаются в WP и CONTRACTS")
-
-        def table_rows(name: str) -> list[tuple[int, list[str]]]:
-            body = [(i, x) for i, x in sec.get(name, []) if x.lstrip().startswith("|")]
-            return [(i, [c.strip() for c in x.strip().strip("|").split("|")]) for i, x in body[1:] if not TABLE_RULE.fullmatch(x.strip())]
-
-        def norm(name: str) -> str:
-            return name.strip(" `*«»").casefold()
-
-        modules = {norm(cells[0]) for _, cells in table_rows("Модули") if cells and cells[0].strip(" `*")}
-        if sec.get("Модули") and not modules:
-            v("П16", "PRODUCT.md", "в разделе «## Модули» нужна таблица «| Модуль | Отвечает за | Где в коде | Пакеты |» хотя бы с одной строкой")
+            v("П16", "PRODUCT.md", f"непустых строк {size}, предел {PRODUCT_MAX} — это документ владельцу: техника остаётся в SPEC.md, WP и CONTRACTS")
+        # кода в части 1 нет: по одному нарушению на строку, с названием того, что в ней нашлось
+        stage_lines = {i for i, _ in sec.get("Этапы", [])}
+        for i, x in enumerate(plines, 1):
+            bare = URL.sub(" ", x)
+            found = next((what for rx, what in CODE_MARKS if rx.search(bare)), "")
+            if found:
+                v("П16", f"PRODUCT.md:{i}", f"в части для владельца кода нет, а здесь {found} — скажи то же словами, техническое перенеси в SPEC.md")
+            elif re.search(r"WP-\d+", x) and i not in stage_lines:
+                v("П16", f"PRODUCT.md:{i}", "номера пакетов в части для владельца — только в столбце «Пакеты» раздела «Этапы»")
+        for label in WHY_LINES if sec.get("Зачем продукт") else ():
+            if not has_line(sec, "Зачем продукт", label):
+                v("П16", "PRODUCT.md", f"в разделе «## Зачем продукт» нет строки «- {label}: …» — с этого раздела владелец начинает читать")
+        for label in ARCH_LINES if sec.get("Архитектура") else ():
+            if not has_line(sec, "Архитектура", label):
+                v("П16", "PRODUCT.md", f"в разделе «## Архитектура» нет строки «- {label}: …»")
+        for label in PERIMETER_LINES if sec.get("Контур безопасности") else ():
+            if not has_line(sec, "Контур безопасности", label):
+                v("П16", "PRODUCT.md", f"в разделе «## Контур безопасности» нет строки «- {label}: …»")
+        for name, width in PRODUCT_TABLES.items():
+            rows = md_rows(sec, name)
+            if sec.get(name) and not any(len([c for c in cells if c]) >= width for _, cells in rows):
+                v("П16", "PRODUCT.md", f"в разделе «## {name}» нужна таблица по шаблону ({width} столбца) хотя бы с одной заполненной строкой")
+        if sec.get("Обзор безопасности") and 0 < len(md_rows(sec, "Обзор безопасности")) < 2:
+            v("П16", "PRODUCT.md", "в разделе «## Обзор безопасности» одна угроза — нужны хотя бы две по сути этого продукта")
+        modules = {norm_name(cells[0]) for _, cells in md_rows(sec, "Модули") if cells and cells[0].strip(" `*")}
+        own_modules = {norm_name(cells[0]) for _, cells in md_rows(sec, "Модули")
+                       if cells and cells[0].strip(" `*") and "внешн" not in (cells[2] if len(cells) > 2 else "").casefold()}
         for i, x in sec.get("Связи модулей", []):
             if re.match(r"\s*Связей нет:\s*\S", x):
                 continue
@@ -442,7 +512,7 @@ if not legacy and (plan / "owner-doc.on").is_file():
                 v("П16", f"PRODUCT.md:{i}", "строка связи — «- <модуль> -> <модуль>: <что передаёт>» либо одна строка «Связей нет: <причина>»")
                 continue
             for end in m.groups():
-                if modules and norm(end) not in modules:
+                if modules and norm_name(end) not in modules:
                     v("П16", f"PRODUCT.md:{i}", f"«{end.strip(' `*')}» нет в таблице «## Модули» — схема рисуется по ней; внешнюю систему тоже впиши туда строкой")
         staged = {n for _, x in sec.get("Этапы", []) for n in re.findall(r"WP-(\d+)", x)}
         missing = [pk[n]["file"] for n in pk if n not in staged]
@@ -455,12 +525,50 @@ if not legacy and (plan / "owner-doc.on").is_file():
         deploy = [x for _, x in sec.get("Выкладка в прод", [])]
         if deploy and not any(re.match(r"\s*Выкладка не нужна:\s*\S", x) for x in deploy):
             for label in DEPLOY_LINES:
-                if not any(re.match(rf"\s*[-*]\s+{label}:\s*\S", x) for x in deploy):
+                if not has_line(sec, "Выкладка в прод", label):
                     v("П16", "PRODUCT.md", f"в разделе «## Выкладка в прод» нет строки «- {label}: …» (если выкладки нет вовсе — одна строка «Выкладка не нужна: <причина>»)")
-        standards = [x for _, x in sec.get("Стандарты", [])]
-        for label in STANDARD_LINES if standards else ():
-            if not any(re.match(rf"\s*[-*]\s+{label}:\s*\S", x) for x in standards):
-                v("П16", "PRODUCT.md", f"в разделе «## Стандарты» нет строки «- {label}: …»")
+
+    if not spec.is_file():
+        v("П17", "SPEC.md", "файла нет — часть 2, техническое задание рою по шаблону скилла plan-once: стек, документация с вызовами "
+          "context7, архитектура кода, уникальные решения, конфигурация и секреты, данные, выкладка, наблюдаемость, версионирование, "
+          "тестирование, ошибки и устойчивость, готовность")
+    else:
+        slines = spec.read_text(encoding="utf-8", errors="replace").splitlines()
+        if not re.match(r"#\s+ТЗ:\s*\S", next((x for x in slines if x.strip()), "")):
+            v("П17", "SPEC.md:1", "первая строка — «# ТЗ: <название одной фразой>»")
+        ssec = md_sections(slines)
+        for name in SPEC_SECTIONS:
+            if not ssec.get(name):
+                v("П17", "SPEC.md", f"нет раздела «## {name}» или он пуст")
+        size = sum(1 for x in slines if x.strip())
+        if size > SPEC_MAX:
+            v("П17", "SPEC.md", f"непустых строк {size}, предел {SPEC_MAX} — шаги пакетов остаются в WP, сигнатуры — в CONTRACTS")
+        absent = {name for name, words in SPEC_EMPTY.items() if said_none(ssec, name, words)}
+        for name, width in SPEC_TABLES.items():
+            if ssec.get(name) and name not in absent and not any(len([c for c in cells if c]) >= width for _, cells in md_rows(ssec, name)):
+                tail = f" либо одна строка «{SPEC_EMPTY[name]}: <причина>»" if name in SPEC_EMPTY else ""
+                v("П17", "SPEC.md", f"в разделе «## {name}» нужна таблица по шаблону ({width} столбца) хотя бы с одной заполненной строкой{tail}")
+        for name, labels in SPEC_LINES.items():
+            for label in labels if ssec.get(name) and name not in absent else ():
+                if not has_line(ssec, name, label):
+                    tail = f" (если раздела у продукта нет — одна строка «{SPEC_EMPTY[name]}: <причина>»)" if name in SPEC_EMPTY else ""
+                    v("П17", "SPEC.md", f"в разделе «## {name}» нет строки «- {label}: …»{tail}")
+        for i, cells in md_rows(ssec, "Документация"):
+            cells += [""] * (4 - len(cells))
+            lib, link = re.search(r"/[\w.-]+/[\w.-]+", cells[1]), URL.search(cells[3])
+            if not lib and not link:
+                v("П17", f"SPEC.md:{i}", "строке документации нужен идентификатор context7 вида «/<орг>/<проект>» с запросом либо ссылка https:// "
+                  "на раздел документации — без них исполнителю нечего открыть")
+            elif not lib and not re.fullmatch(r"(?:нет\W*|[—–-])", cells[1].strip(" `"), re.I):
+                v("П17", f"SPEC.md:{i}", "в столбце «context7» — идентификатор вида «/<орг>/<проект>» с запросом либо слово «нет»")
+        coded = {norm_name(cells[0]) for _, cells in md_rows(ssec, "Архитектура кода") if cells}
+        lost = sorted(m for m in own_modules if m not in coded)
+        if ssec.get("Архитектура кода") and lost:
+            v("П17", "SPEC.md", f"в разделе «## Архитектура кода» нет своих модулей из PRODUCT.md: {', '.join(lost)} — у каждого модуля есть место в коде")
+        for i, x in enumerate(slines, 1):
+            for n in re.findall(r"WP-(\d+)", x):
+                if n not in pk:
+                    v("П17", f"SPEC.md:{i}", f"назван WP-{n}, а такого пакета в плане нет")
 
 # ── сводная таблица и команды проверки волн ─────────────────────────────────
 tp_lines = (plan / "task_plan.md").read_text(encoding="utf-8", errors="replace").splitlines()
