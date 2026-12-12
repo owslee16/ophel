@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Приёмка плана кодом (v2): механические критерии Е1–Е6, Е8–Е9, П1, П3–П8, П11–П17, Р1–Р7 и сводка «что запускать».
+"""Приёмка плана кодом (v2): механические критерии Е1–Е6, Е8–Е9, П1, П3–П8, П11–П18, Р1–Р7 и сводка «что запускать».
 
 Запуск: python3 plan-check.py [.plan] [--no-count]
 Совместим с планами v1 (с отдельным VERIFY.md) и планами v2 (4 базовых файла + проверки П14 No-Placeholders и П15
@@ -569,6 +569,38 @@ if not legacy and (plan / "owner-doc.on").is_file():
             for n in re.findall(r"WP-(\d+)", x):
                 if n not in pk:
                     v("П17", f"SPEC.md:{i}", f"назван WP-{n}, а такого пакета в плане нет")
+        # П18: то, что ТЗ закрепляет за пакетом, — работа этого пакета. Заход center-tg-bot 13.12.2026: планировщик написал
+        # новые PRODUCT.md и SPEC.md (вход по кнопке, вебхуки, склад), а пакеты оставил прежними и приписал к ним новые
+        # модули — документ обещал одно, исполнители сделали бы другое.
+        def spec_paths(cell: str) -> list[str]:
+            got = []
+            for tok in re.findall(r"`([^`]+)`", cell):
+                path = tok.split(":", 1)[0].strip()
+                if re.fullmatch(r"[\w.-]+(?:/[\w.-]+)*\.[A-Za-z0-9]{1,6}|[\w.-]+(?:/[\w.-]+)+", path):
+                    got.append(path)
+            return got
+
+        all_files = {f for n in pk for f in pk[n]["files"]}
+        for name, col in (("Архитектура кода", 1), ("Уникальные решения", 2)):
+            if name in absent:
+                continue
+            for i, cells in md_rows(ssec, name):
+                cells += [""] * (4 - len(cells))
+                owners = [n for n in re.findall(r"WP-(\d+)", cells[3]) if n in pk]
+                if not owners:
+                    continue                             # модуль в заходе не меняется — пакета у строки нет
+                files = {f for n in owners for f in pk[n]["files"]}
+                lost = [path for path in spec_paths(cells[col]) if path not in files]
+                if lost:
+                    v("П18", f"SPEC.md:{i}", f"{', '.join('`' + x + '`' for x in lost)} — закреплено за {', '.join('WP-' + n for n in owners)}, а в "
+                      "«Файлы пакета» этого нет: обещанное в ТЗ должно быть работой пакета — добавь файл и шаг в пакет либо заведи новый пакет")
+        if "Наблюдаемость" not in absent:
+            for i, cells in md_rows(ssec, "Наблюдаемость"):
+                cells += [""] * (4 - len(cells))
+                lost = [path for path in spec_paths(cells[2]) if path not in all_files]
+                if lost:
+                    v("П18", f"SPEC.md:{i}", f"сигнал ставится в {', '.join('`' + x + '`' for x in lost)}, а этого нет ни в одном пакете — "
+                      "такой сигнал никто не поставит")
 
 # ── сводная таблица и команды проверки волн ─────────────────────────────────
 tp_lines = (plan / "task_plan.md").read_text(encoding="utf-8", errors="replace").splitlines()
